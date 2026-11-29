@@ -59,7 +59,7 @@
 - [ ] **[Анимации в плеере]** PlayNeededMontage (еда) + WeaponEquip-монтажи живут в BP_Player; триггер «2+ действия» сработал — кандидат на переезд в BPC при следующей чистке (решение автора: пока консистентно в плеере).
 - [ ] **[Фантом WBP_Crafting]** BP_Player→WBP_Crafting референс живёт вне читаемых DSL-ом графов; после выноса монтажей из WeaponSpec — перепроверить get_referencers.
 - [ ] **[PIE-тест]** клик «Создать» БЕЗ выбранного рецепта → ничего не должно происходить (пустой ActiveItemInfo → HaveEnoughMaterials=false).
-- [ ] **git push** — репозиторий init+commit готовы (`b169422`, LFS настроен на 574 файла), пуш ждёт авторизации GitHub. ЛИБО переезд на GitLab (лимит LFS GitHub: 1 ГБ, Content уже 1,11 ГБ).
+- [x] **[git push — ЗАКРЫТ 30.11]** проект на https://github.com/Bullettran/EchoOfTheDepotUnreal (ветка master, 10 коммитов, ~10,4 ГБ). Схема: свежая история git (старая — в .git_backup + bundle E:\projects\EchoOfTheDepot_backup.bundle), **без LFS** (бюджет аккаунта исчерпан), 4 файла >100 МБ — в .gitignore (только локально: 2 блендера турели, 2 текстуры персонажа). Пуш порциями ≤2 ГБ (лимит GitHub на пуш). GitHub может прислать просьбу ужать репо (софт-лимит 5 ГБ) — тогда исключить вендор-паки (UndergroundTunnel/Megaplant/Nanite — качаются с маркетплейса).
 
 ## 🟡 Скоро (по ходу Ф1–Ф2)
 
