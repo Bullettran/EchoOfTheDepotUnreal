@@ -1,0 +1,32 @@
+# Unreal Engine generated files
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Platforms/
+
+# Visual Studio / Rider
+.vs/
+.vscode/
+.idea/
+*.sln
+*.suo
+*.VC.db
+*.VC.opendb
+*.code-workspace
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# UE crash dumps / logs
+*.log
+Crashes/
+
+# Files exceeding GitHub 100MB limit (kept locally only)
+ArtSource/Blender/AR07_Turret_PBR.blend
+ArtSource/Blender/AR07_Turret_PBR.blend1
+Content/Survival_Character/Textures/BackPack/T_Backpack_Normal.uasset
+Content/Survival_Character/Textures/Jacket/T_Jacket_Normal.uasset
