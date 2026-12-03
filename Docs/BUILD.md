@@ -380,3 +380,71 @@ EventInteract
 4. Принёс ещё 40 → Reserve 40 (cap 60) → после магазина перезарядка берёт из Reserve.
 5. Интеракт при полном Reserve → «Полон», предметы не списываются.
 6. Лог: 0 Accessed None, 0 Blueprint Runtime Error.
+
+---
+
+# ЭТАП 8 — Два новых оружия: спека по Blueprint (03.12, по фактическим пинам BPC_Combat.Shoot)
+
+**As built (пины 03.12):** `Shoot` — гейты (isAiming AND NOT isReloading AND NOT IsOnCooldown AND isWeaponEquiped) → `CurrentAmmo > 0` → `SET IsOnCooldown` → `SetTimerbyFunctionName "EndFireCooldown"` (Time ← переменная `FireCooldown`) → один `LineTraceByChannel` (End = Camera + Forward×**5000**, Visibility) → `OnPlayFireMontage` → звук (Map Find `sounds`) → `GetDataTableRow DT_Items ← WeaponInfo.ammoItem` → `RemoveAmmo` → `DecrementInt` → `OnAmmoChanged` → `Branch ActorHasTag "EnemyMain"` → `ApplyDamage`.
+**Пробелы данных:** в `S_WeaponInfo` нет темпа, дроби, разброса, дальности → все оружия стреляют одинаково.
+
+## 8.0 Данные (30–40 мин, автор)
+1. `BP_Enemy.Death`: `MakeDataTableRowHandle` RowName `Axe` → `Scrap`; `MaxTokenAmount` 0 → 3.
+2. `DT_Stations`: WaterPump.resourceRow `Test` → реальная строка; Reactor.craft.Material[0] `Test` → реальная.
+
+## 8.1 Структура и енум (20–30 мин, автор — API не умеет)
+- `S_WeaponInfo` — новые поля: `fireRate` (Float, сек между выстрелами, default 0.3), `pellets` (Integer, default 1), `spreadAngle` (Float, градусы, полуугол конуса, default 0), `range` (Float, default 5000).
+- `E_WeaponType`: добавить `Rifle`, `Shotgun`.
+
+## 8.2 Таблицы (30–40 мин, автор)
+| DT_Weapons | damage | fireRate | magazineSize | pellets | spreadAngle | range | ammoItem | weaponType |
+|---|---|---|---|---|---|---|---|---|
+| Pistol (заполнить новые поля) | 20 | = старый дефолт `FireCooldown` | 8 | 1 | 0 | 5000 | PistolBullet | Pistol |
+| **Rifle** | 35 | 0.45 | 12 | 1 | 1.0 | 8000 | RifleBullet | Rifle |
+| **Shotgun** | 12 (за дробину) | 0.9 | 6 | 8 | 5.0 | 2500 | ShotShell | Shotgun |
+
+Остальные поля Rifle/Shotgun — скопировать из Pistol (sounds, socketName `PistolSocket`, weaponMesh — плейсхолдер), `class` → `BP_Rifle_C` / `BP_Shotgun_C`.
+
+| DT_Items | craft | maxStack | прочее |
+|---|---|---|---|
+| Rifle | 8 Scrap → 1, 180 с | 1 | weaponSpec → DT_Weapons.Rifle, itemClass BP_Rifle_C |
+| Shotgun | 10 Scrap → 1, 180 с | 1 | weaponSpec → DT_Weapons.Shotgun, itemClass BP_Shotgun_C |
+| RifleBullet | 2 Scrap → 1, 5 с | 30 | копия PistolBullet (stats урона те же) |
+| ShotShell | 3 Scrap → 2, 5 с | 16 | копия PistolBullet |
+
+`BP_Rifle`, `BP_Shotgun` — children of `BP_Pistol` (Components/Items/Weapons/), меш-плейсхолдер.
+
+## 8.3 BPC_Combat.Shoot — правки (1–1.5 ч, автор)
+```
+[= гейты и Branch CurrentAmmo > 0]              — не трогаем
+   True → [= SET IsOnCooldown = true]
+        → [= SetTimerbyFunctionName "EndFireCooldown"]
+                 Time ← [+] WeaponInfo.fireRate       (сорвать провод с Get FireCooldown)
+        → [= CallOnPlayFireMontage] → [= PlaySoundAtLocation]
+        → [= GetDataTableRow DT_Items ← ammoItem] → [= RemoveAmmo] → [= DecrementInt] → [= OnAmmoChanged]
+             (списание патронов — ОДИН раз на выстрел, до цикла)
+        → [+ ForLoop]  First 0, Last = WeaponInfo.pellets − 1
+             LoopBody:
+               Dir = [+ Random Unit Vector in Cone (degrees)]
+                       ConeDir ← [= Camera.GetComponentByClass → GetForwardVector]
+                       ConeHalfAngle ← [+ float×float] WeaponInfo.spreadAngle × [+ Select (isAiming ? 0 : 1)]
+               [+ LineTraceByChannel]  Start ← [= Camera.GetWorldLocation]
+                                      End   ← Start + Dir × WeaponInfo.range      (было × 5000)
+               [+ Branch] IsValid(BreakHitResult.HitActor)?
+                   True  → [= Branch ActorHasTag "EnemyMain"] → [= ApplyDamage] (как сейчас)
+                   False → (пусто)        ← закрывает 4× Accessed None из PIE 02.12
+```
+Существующий одиночный трейс + Branch HasTag + ApplyDamage переезжают внутрь тела цикла.
+
+## 8.4 BP_Player (плейсхолдер)
+`OnPlayFireMontage` / `OnWeaponReload` / `OnWeaponEquiping` берут монтажи из карты `PistolMontages` — для Rifle/Shotgun в v1 использовать те же монтажи (без правок). Хвост: карты `RifleMontages`/`ShotgunMontages` или Select по `weaponType` — когда появятся анимации.
+
+## PIE-чеклист
+1. Враг умирает → на земле **лом ×3** (не топор); кап водокачки появляется.
+2. Пистолет стреляет как раньше (темп = прежний), 0 Accessed None при промахе.
+3. Винтовка: медленнее, дальше (8000), урон 35; ADS — без разброса, от бедра — конус 1°.
+4. Дробовик: 8 трасс в конусе 5°, патрон −1 за выстрел, в упор ≈ 96, на 2500 — 0.
+5. Смена оружия Equip/UnEquip, HUD патронов (OnAmmoChanged) для всех трёх.
+6. Лог: 0 Blueprint Runtime Error.
+
+**Цена: ~4.5–5.5 ч.**
