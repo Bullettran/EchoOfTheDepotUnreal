@@ -251,6 +251,13 @@ RescanTarget
 
 **Цена:** GetAllActorsOfClass на каждый RescanTarget при ~20 врагах — копейки. Побочный бонус: таргетинг больше не зависит от коллизий врагов.
 
+### Контракт `RemoveItemByName` (as-built 03.12, проверено по пинам)
+
+- Сигнатура: `(RemovedDataTableRow: DataTableRowHandle, Quantity: int)` → **void** (результат удалить нельзя — вызывающий обязан пре-чекать).
+- Мультистак: Completed → `Have < Needed` → True: снять весь слот, `Needed −= Have`, **перезапуск скана**; False: снять `Needed`, конец.
+- **КОНТРАКТ: вызывать только после пре-чека `FindItemCount(класс) ≥ Quantity`** (BuildSpot: `Count ≥ 1`; турель: `Add = Min(Free, Count) > 0`). Без пре-чека при отсутствии совпадений — вечный цикл (`Have = 0 < Needed` всегда True, `RemoveItem(idx, 0)` — no-op).
+- Заменяет `RemoveItemByClass` (удалена 03.12; сигнатура с классом — контракты в BACKLOG «Найдено 03.12»).
+
 ## FIX-1.5 (в той же функции, опционально)
 
 Если хочешь частичную дозаправку в одном стаке: перед RemoveItem — `take = Min(Quantity, stackCount слота)`, после — остаток = Quantity − take и продолжить цикл до полного списания. v1 достаточно первого стака.
