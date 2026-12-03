@@ -2,7 +2,7 @@
 
 > Принцип этапа: **НЕ делаем free-placement** (ghost-превью, сетка, поворот — 8–15 ч, не нужно на фиксированной арене).
 > Пятна заранее расставлены в уровне. Постройка = **сначала скрафтил предмет в мастерской → принёс → интеракт по пятну списывает предмет и ставит турель**.
-> Цена живёт ТОЛЬКО в крафте (DT_Recipes) — один источник, ноль дублирования.
+> Цена живёт ТОЛЬКО в крафте (DT_Items (рецепты)) — один источник, ноль дублирования.
 
 ---
 
@@ -12,7 +12,7 @@
 2. Подошёл к пятну → интеракт → предмет −1, турель заспавнилась на плите.
 3. Ночь: волна — твои вчерашние решения стреляют сами.
 
-Бонусы дизайна: Мастерская становится обязательной точкой дня; можно нести 2 турели и решить на месте, куда ставить (инвентарная логистика); цены тюнятся в DT_Recipes без захода в build-систему.
+Бонусы дизайна: Мастерская становится обязательной точкой дня; можно нести 2 турели и решить на месте, куда ставить (инвентарная логистика); цены тюнятся в DT_Items (рецепты) без захода в build-систему.
 
 ---
 
@@ -114,23 +114,156 @@ RemoveItemByClass (BPC_Inventory; лок. переменная LocIndex = −1)
 
 Бонус: RemoveItemByClass переиспользуется демонтажем (7.7) и складом (ЭТАП 12.5).
 
-Комментарии-«облачка» в графе: «1 Гейты», «2 Инвентарь», «3 Строки DT», «4 Гейт количества», «5 Индекс слота», «6 Списание», «7 Спавн+фиксация».
+---
 
-**InRange / OutRange / UpdateInventory** (тоже в BPI_Interact): v1 — можно не имплементить (вызовы на нереализованные интерфейсы — no-op). Если хочешь подсказку как у BP_Resource — скопируй его паттерн, текст: «Построить турель (нужен предмет)».
+# ЭТАП 7.5 — Зарядка построенных (спека v2, 30.11 — под фактические структуры автора)
 
-**Правила соблюдены:** ноль кастов к BP_Player (GetComponentByClass по компонентам), данные в DT, переиспользование крафта и инвентаря — новых систем списания нет.
+> Факты по пинам (проверено агентом 30.11): M3 полностью в `BPC_TurrelGun` (AmmoCurrent/AmmoMax/
+> isReloading/ReloadTimer/StartReload + SetTarget/FireShot/RescanTarget). `StartReload` — только
+> таймер+звук, инвентарь НЕ трогает. DT_Buildables: строка `Turret` → BP_TurrelBase_C + placeItem →
+> DT_Items.Turret. DT_Items: Scrap «Металлолом» ✓, Turret ✓, PistolBullet ✓, Test удалён ✓.
+> Логики зарядки пока нет — спека ниже добавляет её.
 
-**Почему логика в споте, а не BPC_Build на GameMode:** спот самодостаточен — положил в уровень, работает. BPC_Build понадобится в ЭТАПЕ 11 (сохранение построек/лимиты) — тогда вынесем общий код.
+## Принцип
+
+Построенная турель спавнится с `AmmoCurrent = 0` и **не стреляет** (гейт по патронам в M3).
+Игрок приносит турельные патроны → интеракт по турели → списание → `AmmoCurrent = AmmoMax` → турель живёт.
+
+## Переменные BP_TurrelBase
+
+| Имя | Тип | Default | Зачем |
+|---|---|---|---|
+| `InventoryRef` | BPC_Inventory | — | кэш инвентаря (паттерн из BP_BuildSpot) |
+| `AmmoItemClass` | BP Items Class Reference | `BP_PistolBullet_C` | чем заряжается (editable — у типа турели свой) |
+| `bCharged` | Bool | false | гейт интеракта |
+
+## Обязательная интеграция (2 вещи до графа)
+
+1. BP_TurrelBase: implement **BPI_Interact** + Class Defaults → Tags → **`Interactable`** (кейс 29.11 — без тега игрок не зовёт Interact).
+2. BP_BuildSpot → хвост после SpawnActor: найти у турели компонент `BPC_TurrelGun` → **Set AmmoCurrent = 0** (спавним ПУСТОЙ, иначе зарядка бессмысленна).
+
+## Граф Interact на BP_TurrelBase
+
+```
+Event Interact
+→ Branch (NOT bCharged)
+    FALSE → ничего (уже заряжена; дозаправка — хвост)
+    TRUE:
+    → self → Get Component By Class BPC_TurrelGun_C → Cast To BPC_TurrelGun → Gun
+    → Branch (Gun valid?)
+        FALSE → конец
+        TRUE:
+        → NeedCount = Gun.AmmoMax − Gun.AmmoCurrent      (int − int)
+        → Branch (NeedCount > 0)?
+            FALSE → конец (и так полная)
+            TRUE:
+            → InventoryRef → FindItemCount(AmmoItemClass) → Have
+            → Branch (Have >= NeedCount)?
+                FALSE → PrintString "нужны патроны ×NeedCount" → конец
+                TRUE:
+                → InventoryRef → RemoveItemByClass(AmmoItemClass, NeedCount)
+                → Gun.AmmoCurrent = Gun.AmmoMax
+                → Gun → Broadcast OnTurretAmmoChanged(AmmoCurrent, AmmoMax, false)
+                → (опц.) звук зарядки
+                → Set bCharged = true
+```
+
+## Проверка FireShot (важно)
+
+Убедиться по пинам: FireShot проверяет `AmmoCurrent > 0` перед выстрелом — иначе пустая турель
+стреляет. У M3-петли должно быть; проверить при ревью.
+
+## Тест-чеклист
+
+1. Построил турель → НЕ стреляет (AmmoCurrent = 0)
+2. Интеракт без патронов → ничего, лог чистый
+3. С патронами → интеракт → −20, турель стреляет, OnTurretAmmoChanged обновил HUD
+4. Повторный интеракт → ничего
+5. Лог: 0 Accessed None
+
+## Хвосты
+
+- Подсказка «Загрузить: Патроны ×N» на InteractPrompt / Load-прогресс
+- Частичная дозаправка: RemoveItemByClass на Min(Have, Need) вместо полного филла
+- Демонтаж возвращает турель + остаток патронов
+- Гряда/генератор: тот же паттерн (расходник → интеракт → активация)
+
+## Оценка: ~2 ч. Экономика (ЭТАП 8): зарядка = постоянный сток патронов.
 
 ---
 
-## 7.5 Расстановка в уровне (автор, руками)
+# Исправления по итогам PIE-теста (01.12)
+
+## FIX-1: RemoveItem не берёт со второго стака
+
+**Симптом:** зарядка турели требует 20 патронов, в инвентаре 5+15 в двух стаках → списывает только из одного стака.
+
+**Причина:** `RemoveItem(InventoryIndex, Quantity, ItemType)` работает с ОДНИМ слотом по индексу. Индекс указывает на конкретный стак — второй стак функция не видит.
+
+**Фикс — новая функция в BPC_Inventory `RemoveItemByClass`:**
+
+Входы: `ItemClass` (BP Items Class Reference), `Quantity` (int). Выход: `Removed` (int).
+Локальная переменная `LocIndex` (int) = −1.
+
+```
+RemoveItemByClass
+→ ForEachLoop (Array = Inventory)
+    LoopBody:
+    → Break S_ItemInfo (Array Element) → itemClass
+    → Equal (Class): itemClass слота == ItemClass?
+        TRUE:
+        → Set LocIndex = Array Index
+        → ForEachLoop.Break
+        FALSE → конец итерации
+→ Completed:
+→ Branch (LocIndex >= 0)
+    FALSE → Return Node (Removed = 0)
+    TRUE:
+    → RemoveItem (InventoryIndex = LocIndex, Quantity = Quantity, ItemType = itemType слота)
+    → Return Node (Removed = Quantity)
+```
+
+**Ограничение v1:** списывает только из первого найденного стака. Частичные стаки (5 в одном + 15 в другом) — НЕ обрабатывает. Этого хватает, пока патроны в одном стаке. Полная мультистак-дозаправка — хвост: второй прогон цикла с остатком Quantity.
+
+В графе зарядки турели: заменить вызов RemoveItem на RemoveItemByClass(AmmoItemClass, NeedCount).
+
+## FIX-2: Interact срабатывает на радиус «зрения» турели
+
+**Симптом:** подсказка/зарядка работают, пока игрок в радиусе SphereVision (сфера таргетинга, большая), а не рядом с корпусом.
+
+**Причина:** сферу Vision видит InteractRadius игрока → InRange срабатывает на большом расстоянии → интеракт активен далеко. SphereVision нужна для таргетинга (RescanTarget: GetOverlappingActors на ней + фильтр по тегу + HP>0).
+
+**Фикс — таргетинг уходит с коллизии на поллинг:**
+
+1. **SphereVision** (BP_TurrelBase): CollisionEnabled = NoCollision, Generate Overlap Events = false. Компонент остаётся чисто визуальным маркером радиуса.
+2. **RescanTarget (BPC_TurrelGun)** — заменить детекцию:
+```
+RescanTarget
+→ GetAllActorsOfClass (BP_Enemy_C)                  ← вместо GetOverlappingActors
+→ ForEachLoop:
+    → Break: ActorHasTag("Enemy")? + GetCurrentStat(HP) > 0?
+    → Distance (Self → ActorLocation) <= VisionRadius?
+        всё TRUE → SetTarget → Break
+→ (не нашли → SetTarget(null) — как раньше)
+```
+3. **Новая переменная BPC_TurrelGun:** `VisionRadius` (Float, default = текущий радиус SphereVision в см).
+4. **TurrelMesh** (BP_TurrelBase): CollisionEnabled = Query Only, Generate Overlap Events = true, Pawn = Overlap → теперь interact-радиус игрока ловит КОРПУС (близко), а не сферу зрения (далеко).
+
+**Цена:** GetAllActorsOfClass на каждый RescanTarget при ~20 врагах — копейки. Побочный бонус: таргетинг больше не зависит от коллизий врагов.
+
+## FIX-1.5 (в той же функции, опционально)
+
+Если хочешь частичную дозаправку в одном стаке: перед RemoveItem — `take = Min(Quantity, stackCount слота)`, после — остаток = Quantity − take и продолжить цикл до полного списания. v1 достаточно первого стака.
+
+---
+
+## ЭТАП 7 — Расстановка в уровне (автор, руками)
 
 4–6 пятен: 2 на эстакадах (фланги), 2 в концах ходов (по маршруту врагов, перед проломами), 1–2 у ядра (последняя линия). У всех `BuildableRow = Turret_M1`.
 
 ---
 
-## 7.6 Тест-чеклист PIE
+## ЭТАП 7 — Тест-чеклист PIE
 
 1. В WBP_Crafting скрафтил «Турель» → лом −4, предмет +1 (существующий крафт, должен просто работать).
 2. Пятна не тронуты: интеракт БЕЗ предмета в инвентаре → ничего, лог чистый.
@@ -142,20 +275,20 @@ RemoveItemByClass (BPC_Inventory; лок. переменная LocIndex = −1)
 
 ---
 
-## 7.7 Хвосты (не в v1)
+## ЭТАП 7 — Хвосты (не в v1)
 
 - **Row `Scrap` вместо `Test`**: нормальный «Лом» (иконка/имя), рецепт турели + дроп с врагов перевести, `Test` удалить (rename_rows).
 - **Иконка в TurretM1**: placeholder 127grey → иконка турели.
 
 - **Демонтаж**: Interact по занятому → вернуть предмет/50% цены → DestroyActor(BuiltActor) → bOccupied=false.
 - **Подсказка на пятне** без предмета: «Скрафти турель в мастерской» (тост или текст промпта).
-- **Подсказка с ценой** в InteractPrompt (берётся из DT_Recipes) — когда будем причёсывать UI.
+- **Подсказка с ценой** в InteractPrompt (берётся из DT_Items (рецепты)) — когда будем причёсывать UI.
 - **Ограничение типа пятна** (E_SpotType) — только если понадобится.
 - **АРХИВ Build_First**.
 
-## 7.8 Связка с ЭТАПом 8 (экономика)
+## ЭТАП 7 — Связка с ЭТАПом 8 (экономика)
 
-Цена турели живёт в DT_Recipes (Лом ×4) — тюнится там же, где остальной крафт. Таблица потоков экономики ЭТАПА 8: доход (лом с волны + кап станций) vs стоки (рецепт турели, патроны, детали станций).
+Цена турели живёт в DT_Items (рецепты) (Лом ×4) — тюнится там же, где остальной крафт. Таблица потоков экономики ЭТАПА 8: доход (лом с волны + кап станций) vs стоки (рецепт турели, патроны, детали станций).
 
 ---
 
@@ -163,5 +296,80 @@ RemoveItemByClass (BPC_Inventory; лок. переменная LocIndex = −1)
 
 | Кто | Что |
 |---|---|
-| Автор | BP_BuildSpot граф по 7.4; DT_Items/DT_Recipes строки «Турель»; расстановка пятен; PIE по 7.6 |
+| Автор | BP_BuildSpot граф по 7.4; DT_Items строки «Турель»; расстановка пятен; PIE по 7.6 |
 | Агент (MCP) | ревью графа по пинам; компиляция warnings_as_errors; save; S_BuildableInfo/DT_Buildables — по факту уже у автора |
+
+---
+
+# As-built ЭТАП 7.5 (02.12, по пинам)
+
+- `BP_TurrelBase`: переменные `isCharged`, `NeedCount`, `InventoryRef`, `InteractPromtRef`; реализованы Interact + InRange/OutOfRange; тег `Interactable` на акторе.
+- `BPC_TurrelGun.HandleFire`: гейт `AmmoCurrent > 0` есть, декремент после выстрела, при `<= 0` → `StartReload`.
+- Отличия от спеки: `bCharged` → `isCharged`; `AmmoItemClass` (editable) → захардкожен путь `/Game/Components/Items/Ammo/BP_PistolBullet_C`; `CallOnTurretAmmoChanged(…, true)` вместо `false`.
+- `BPC_Inventory.RemoveItemByClass`: `LocalIndex` — ЛОКАЛЬНАЯ переменная; сброс в −1 у входа поставлен автором 02.12; мультистак (FIX-1.5) — в работе, проверка по пинам после переподключения MCP.
+
+---
+
+# FIX-3 — AmmoReserve: платная перезарядка (спека 03.12)
+
+**Баг:** `FinishReload` ставит `AmmoCurrent = AmmoMax` из ничего, а `isCharged` закрывает зарядку навсегда после первого раза. Итог — турель стреляет вечно после разовых 20 патронов; BUILD:191 задуман «постоянный сток». **Цена: ~1.5–2 ч.**
+
+## Новые переменные BPC_TurrelGun
+| Имя | Тип | Default | Зачем |
+|---|---|---|---|
+| `AmmoReserve` | Integer | 0 | запас, который принёс игрок |
+| `AmmoReserveMax` | Integer (editable) | 60 | ёмкость запаса (3 магазина) |
+
+## EXEC (белые) — BPC_TurrelGun
+```
+[+ CustomEvent TryReload]
+→ Branch: AmmoReserve > 0  AND  NOT isReloading
+     True  → [= StartReload]
+     False → (ничего)          ← пустая без запаса молчит, а не щёлкает перезарядкой
+
+[= CustomEvent FinishReload] — ПЕРЕДЕЛАТЬ
+→ Branch: AmmoReserve > 0 ?
+     True:  Take = [+ Min(int)](AmmoMax, AmmoReserve)
+            [= SET AmmoCurrent] ← Take                  (было: AmmoMax)
+            [= SET AmmoReserve]  ← AmmoReserve − Take   [+ Subtract(int)]
+            [= SET isReloading = false]
+            → CallOnTurretAmmoChanged(AmmoCurrent, AmmoMax, false)
+     False: [= SET isReloading = false]
+            → CallOnTurretAmmoChanged(0, AmmoMax, false)
+
+[= HandleFire] — обе точки, где звался StartReload
+   (после «AmmoCurrent <= 0» и в else ветки «AmmoCurrent > 0»), теперь зовут → TryReload
+```
+
+## EXEC — BP_TurrelBase.Interact (гейт isCharged убирается)
+```
+EventInteract
+→ [= Gun] = GetComponentByClass(BPC_TurrelGun)
+→ Free = Gun.AmmoReserveMax − Gun.AmmoReserve                 [+ Subtract]
+→ Branch: Free > 0 ?
+     False → [= Промпт «Полон»  (SetInteractType 17)]
+     True:
+     → Have = [= InventoryRef.FindItemCount(AmmoItemClass)]   (класс — из editable переменной)
+     → Add  = [+ Min(int)](Free, Have)
+     → Branch: Add > 0 ?
+          False → [= Промпт «Нужны патроны» (16)]
+          True:
+          → Removed = [= InventoryRef.RemoveItemByClass(AmmoItemClass, Add)]
+          → Branch: Removed ?
+               False → [= Промпт «Нужны патроны» (16)]
+               True:
+               → Gun.AmmoReserve = Gun.AmmoReserve + Add     [+ Add(int)]
+               → Branch: Gun.AmmoCurrent == 0 ?  → True: Gun.TryReload   ; пустая турель ожила сразу
+               → Branch: (Free − Add) > 0 ?  True → промпт 16 ; False → промпт 17
+
+Удалить: переменную isCharged и её Branch; переменную AmmoItemClass сделать editable
+(вместо литерала /Game/Components/Items/Ammo/BP_PistolBullet_C).
+```
+
+## PIE-чеклист
+1. Построил турель → пустая, не стреляет, промпт «Нужны патроны».
+2. Принёс 20 (два стака 12+8) → интеракт → магазин 20, Reserve 0, турель стреляет.
+3. Отстреляла 20 → перезарядки НЕТ (Reserve 0), промпт «Нужны патроны», звук перезарядки не зацикливается.
+4. Принёс ещё 40 → Reserve 40 (cap 60) → после магазина перезарядка берёт из Reserve.
+5. Интеракт при полном Reserve → «Полон», предметы не списываются.
+6. Лог: 0 Accessed None, 0 Blueprint Runtime Error.
