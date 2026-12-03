@@ -31,3 +31,6 @@ ArtSource/Blender/AR07_Turret_PBR.blend1
 Content/Survival_Character/Textures/BackPack/T_Backpack_Normal.uasset
 Content/Survival_Character/Textures/Jacket/T_Jacket_Normal.uasset
 .git_backup/
+
+# Vendor packs — re-downloadable from Fab/Marketplace. Repo is already over GitHub's 5 GB soft limit (BACKLOG, git push 30.11)
+Content/ModularSubwayTunnels/
