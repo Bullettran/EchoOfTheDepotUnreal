@@ -32,5 +32,9 @@ Content/Survival_Character/Textures/BackPack/T_Backpack_Normal.uasset
 Content/Survival_Character/Textures/Jacket/T_Jacket_Normal.uasset
 .git_backup/
 
+# Agent/IDE work files (not project content)
+Tools/mcp_work/
+__pycache__/
+
 # Vendor packs — re-downloadable from Fab/Marketplace. Repo is already over GitHub's 5 GB soft limit (BACKLOG, git push 30.11)
 Content/ModularSubwayTunnels/

@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.8",
+	"EngineAssociation": "5.9",
 	"Category": "",
 	"Description": "",
 	"Plugins": [
@@ -48,10 +48,6 @@
 			"Enabled": true
 		},
 		{
-			"Name": "UMGToolSet",
-			"Enabled": true
-		},
-		{
 			"Name": "MovieRenderPipeline",
 			"Enabled": true
 		},
@@ -64,8 +60,15 @@
 			"Enabled": true
 		},
 		{
-			"Name": "SemanticSearchToolset",
+			"Name": "UnrealCanvas",
 			"Enabled": true
+		},
+		{
+			"Name": "UEBridge",
+			"Enabled": true,
+			"SupportedTargetPlatforms": [
+				"Win64"
+			]
 		}
 	]
 }
