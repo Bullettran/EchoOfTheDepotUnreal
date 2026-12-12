@@ -448,3 +448,131 @@ EventInteract
 6. Лог: 0 Blueprint Runtime Error.
 
 **Цена: ~4.5–5.5 ч.**
+
+---
+
+# BT-Вариант врага — BP_EnemyBT + поведение-дерево (11.12, спека агента по фактическим пинам BP_Enemy)
+
+**Задача автора:** параллельный вариант врага на Behavior Tree: «бежать до ближайшей цели (tower/wall), если никого нет — игрок», полный цикл спавн→бой. **Текущий BP_Enemy не трогается** — вариант живёт рядом, сравнение потом.
+
+**Цена: ~3–5 ч** (4 графовых ассета + дерево + дочерний BP + тест в PIE). **Предупреждение (цена осознанно):** пивот 05.11 снял navmesh-ИИ сознательно; движение здесь сделано прямым стиром (AddMovementInput), без MoveTo/навмеша — иначе не заведётся в уровнях проекта.
+
+## Диагноз родителя (пины 11.12, BP_Enemy.EventGraph)
+- `ReceiveTick`: `if IsActive` → движение по WayPoints (`AddMovementInput` по нормали XY, шаг точки на 150uu) → `elif not IsAttacking` → `IsAttacking=true` + `SetTimer(DoAttack, AttackInterval, loop)`.
+- `DoAttack`: `if distance(Core) < AttackRange` → `PlayMontage(AM_EnemyAttack)` → по завершению `BPC_Combat.TakeDamage(Core-компонент, AttackDamage, self)`. Урон ходит ТОЛЬКО в Core (хардкод переменной `Core`).
+- `Death`: очистка таймера, `IsActive=false`, рэгдолл, лут (Scrap), Destroy через 3 с — наследуется целиком.
+- `BeginPlay`: Core по тагу "Core", бинды OnDeath→Death / Core.OnDeath→StopAll — наследуется.
+- **Ключ к изоляции:** `IsActive=false` полностью гасит родительский тик. Ребёнку достаточно выставить его в BeginPlay — родитель спит, лут/статы/Death работают.
+
+## Контракты и подводные камни
+1. **Не спавнить вариант текущим WaveSpawner** — он ставит `IsActive=true` + WayPoints после спавна → родитель проснётся и начнёт бить Core по своему таймеру. BT-вариант: ручное размещение или отдельный спавнер (IsActive остаётся false).
+2. **Урон по типам целей:** у турелей сейчас нет компонента урона (BPC_Stats/BPC_Combat) — атака по ним даёт монтаж без урона до появления HP-компонента (10.6 планирует BPC_Stats). Спека ниже шлёт урон через BPC_Combat если есть, иначе generic ApplyDamage.
+3. **Core вне списка целей** (по ТЗ: tower/wall → игрок). Если надо вернуть Core в ротацию — добавить таг "Core" в поиск, одна строка.
+4. Auto Possess AI = Place in World and Spawn, AIControllerClass = дефолтный AIController (свой контроллер не нужен).
+
+## Ассеты (6 шт, папка /Game/AI + /Game/Enemies)
+
+### 1. BB_EnemyBT (BlackboardData)
+| Ключ | Тип |
+|---|---|
+| TargetActor | Object (Actor) |
+| bInRange | Bool |
+
+### 2. BTTask_FindNearestTarget (child BTTask_BlueprintBase) — граф ReceiveExecute
+```
+ReceiveExecute(OwnerActor, OwnerController)
+→ Towers  = GetAllActorsWithTag "Tower"
+→ Walls   = GetAllActorsWithTag "Wall"
+→ All     = Towers + Walls (Array Concat)
+→ Best = null; BestDist = 10 000 000
+→ ForEach A in All:
+     D = Distance(A.Location, OwnerActor.Location)
+     If IsValid(Best) == false OR D < BestDist → Best = A, BestDist = D
+→ Branch IsValid(Best)?
+     True  → BB(TargetActor) = Best; BB(bInRange) = false; FinishExecute(true)
+     False → P = GetPlayerPawn(0)
+             Branch IsValid(P)?
+                True  → BB(TargetActor) = P; BB(bInRange) = false; FinishExecute(true)
+                False → FinishExecute(false)
+```
+BB доступ: `OwnerController.GetBlackboardComponent()` → `SetValueAsObject/SetValueAsBool`.
+
+### 3. BTTask_MoveToTargetDirect — граф ReceiveExecute + ReceiveTick
+```
+ReceiveExecute: LastDist = 999 999 999
+ReceiveTick(OwnerActor, OwnerController, DeltaSeconds):
+  T = BB(TargetActor); Branch IsValid(T)?
+     False → BB(bInRange) = false; FinishExecute(false)
+     True:
+       D = T.Location − OwnerActor.Location; Dxy = (D.x, D.y, 0)
+       OwnerActor.AddMovementInput(Normal(Dxy))
+       OwnerActor — разворот: bOrientRotationToMovement у предка и так включён
+       Dist = Length(D)
+       Branch Dist <= OwnerActor.AttackRange?      ← чтение переменной родителя кастом-кастомом
+          True  → BB(bInRange) = true; FinishExecute(true)
+          False → BB(bInRange) = false; Running (ничего)
+```
+Кастом-каст OwnerActor→BP_EnemyBT_C допустим (task из той же системы); иначе — перенести AttackRange в BB Float-ключом из ребёнка на BeginPlay.
+
+### 4. BTTask_AttackTarget — ReceiveTick
+```
+ReceiveExecute: Cooldown = 0
+ReceiveTick:
+  T = BB(TargetActor); Branch IsValid(T)?
+     False → BB(bInRange) = false; BB(TargetActor) = null; FinishExecute(false)   ← цель умерла: дерево переищет
+     True:
+       Branch Distance(T) <= AttackRange?
+          False → FinishExecute(false)     ← цель ушла: вернуться в MoveTo
+          True:
+            Cooldown += DeltaSeconds
+            Branch Cooldown >= AttackInterval (родителя) AND NOT IsAttacking?
+               True:
+                 Cooldown = 0
+                 IsAttacking = true (флаг занятости монтажом)
+                 PlayAnimMontage(Mesh, AM_EnemyAttack)
+                    OnCompleted:
+                       IsAttacking = false
+                       Comp = T.GetComponentByClass(BPC_Combat_C)
+                       Branch IsValid(Comp)?
+                          True  → BPC_Combat.TakeDamage(Comp, TotalDamage ← AttackDamage, DamageCauser ← OwnerActor)
+                          False → ApplyDamage(T, AttackDamage, generic, OwnerActor)   ← запасной маршрут (двери 10.6 на BPC_Stats)
+```
+
+### 5. BT_EnemyBT (BehaviorTree, BB_EnemyBT)
+```
+Root: Selector
+├─ Sequence "Fight"   [Decorator Blackboard: TargetActor IsSet]
+│   ├─ Selector "Engage"
+│   │   ├─ Sequence "Attack"  [Decorator Blackboard: bInRange IsSet]
+│   │   │   └─ Task_AttackTarget
+│   │   └─ Task_MoveToTargetDirect
+└─ Sequence "Acquire"
+    ├─ BTTask_FindNearestTarget
+    └─ Wait 0.3
+```
+Порядок важен: Attack проверяется первым (декоратор bInRange), иначе MoveTo — когда цель в радиусе, MoveTo завершится успехом и на следующем тике селектора ветка Attack активируется. Цель умерла в атаке → FinishExecute(false) + чистка ключей → декоратор Fight падает → Acquire ищет новую ближайшую.
+
+### 6. BP_EnemyBT (child BP_Enemy) — EventGraph ребёнка
+```
+ReceiveBeginPlay (ребёнок):
+  → IsActive = false                       ← родительский тик спит (родительский BeginPlay уже отработал: Core найден, Death забинден)
+  → GetController → RunBehaviorTree(BT_EnemyBT)
+  → Delay 0.2
+     → GetBlackboardComponent(Controller)
+     → SetValueAsFloat "AttackRange"   ← self.AttackRange   (чтение переменных родителя на ребёнке легально)
+     → SetValueAsFloat "AttackInterval" ← self.AttackInterval
+     → SetValueAsFloat "AttackDamage"  ← self.AttackDamage
+```
+CDO ребёнка: AIControllerClass = AIController, Auto Possess AI = Place in World and Spawn. ЗАПРЕЩЕНО спавнить текущим WaveSpawner (см. контракты).
+
+## Порядок работ
+1. BB + дерево (каркас, 30 мин): узлы, декораторы Blackboard (TargetActor IsSet / bInRange IsSet), Wait.
+2. Три task-BP с графами (2–3 ч): FindNearest → MoveTo → Attack.
+3. Ребёнок + CDO + граф BeginPlay (30 мин).
+4. PIE: на тестовом уровне таг "Tower" на любой меш + игрок в стороне → враг бежит к мешу, атакует; убрать таг → бежит к игроку.
+5. Ревью по пинам агентом (правило сессии): вердикт по цепочкам exec, не по readback.
+
+## Открытые вопросы (решить до сборки)
+- Нужен ли Core в списке целей? (сейчас исключён по ТЗ)
+- Таги "Tower"/"Wall" — кто проставляет и где живёт список (data-driven против тагов в графе)
+- Двери 10.6: урон сейчас уйдёт в generic ApplyDamage — при сборке дверей перевести на их BPC_Stats
